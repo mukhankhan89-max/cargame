@@ -80,6 +80,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
+  const upgradesRef = useRef(upgrades);
+  upgradesRef.current = upgrades;
+
   const onUpdateStatsRef = useRef(onUpdateStats);
   onUpdateStatsRef.current = onUpdateStats;
 
@@ -336,17 +339,23 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     const keys: Record<string, boolean> = {};
     const handleKeyDown = (e: KeyboardEvent) => {
-      keys[e.key.toLowerCase()] = true;
+      const k = e.key.toLowerCase();
+      if (k === 'arrowup' || k === 'arrowdown' || k === 'arrowleft' || k === 'arrowright') {
+        e.preventDefault();
+      }
+      keys[k] = true;
+      keys[e.code] = true;
     };
     const handleKeyUp = (e: KeyboardEvent) => {
       keys[e.key.toLowerCase()] = false;
+      keys[e.code] = false;
     };
     const handleWindowBlur = () => {
       Object.keys(keys).forEach((k) => {
         keys[k] = false;
       });
     };
-    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown, { passive: false });
     window.addEventListener('keyup', handleKeyUp);
     window.addEventListener('blur', handleWindowBlur);
 
@@ -391,9 +400,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       lastTime = currentTime;
 
       const activeSettings = settingsRef.current;
+      const activeUpgrades = upgradesRef.current;
       const presetConfig = SPEED_PRESETS[activeSettings.speedPreset || 'normal'];
       const maxSpeedLimit = activeSettings.maxSpeedSetting || presetConfig.maxSpeed;
-      const carPotentialMaxSpeed = 125 + (car.speed + upgrades.engine * 4) * 1.0;
+      const carPotentialMaxSpeed = 155 + (car.speed + activeUpgrades.engine * 5) * 0.85;
       const maxSpeed = Math.min(maxSpeedLimit, carPotentialMaxSpeed);
 
       // Handle STOPPED or PAUSED state cleanly without resetting score, distance, coins, or positions
@@ -436,27 +446,37 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       prevGameState = gameStateRef.current;
 
       const currentControls = controlsRef.current;
-      const steerLeft = keys['arrowleft'] || keys['a'] || currentControls.steerLeft;
-      const steerRight = keys['arrowright'] || keys['d'] || currentControls.steerRight;
-      const gas = keys['arrowup'] || keys['w'] || currentControls.gas;
-      const brake = keys['arrowdown'] || keys['s'] || currentControls.brake;
-      const isNitro = (keys['shift'] || currentControls.nitro) && nitro > 0;
+      const steerLeft = keys['arrowleft'] || keys['ArrowLeft'] || keys['a'] || keys['KeyA'] || currentControls.steerLeft;
+      const steerRight = keys['arrowright'] || keys['ArrowRight'] || keys['d'] || keys['KeyD'] || currentControls.steerRight;
+      const gas = keys['arrowup'] || keys['ArrowUp'] || keys['w'] || keys['KeyW'] || currentControls.gas;
+      const brake = keys['arrowdown'] || keys['ArrowDown'] || keys['s'] || keys['KeyS'] || currentControls.brake;
+      const isNitro = (keys['shift'] || keys['ShiftLeft'] || keys['ShiftRight'] || currentControls.nitro) && nitro > 0;
 
-      // 1. Balanced Progressive Acceleration (30 KM/H start -> 60 -> 100 -> 180+ KM/H, 240 KM/H Nitro)
+      // 1. Balanced Progressive Acceleration (30 KM/H start preserved -> 60 -> 100 -> 150 -> 200+ KM/H, 250+ Nitro)
       const rollingCruiseSpeed = Math.round(30 * Math.min(1.18, Math.max(0.85, presetConfig.accelMultiplier)));
-      const nitroMaxSpeed = Math.min(265, Math.max(maxSpeed + 60, maxSpeed * 1.33));
+      const nitroMaxSpeed = Math.min(270, Math.max(maxSpeed + 55, maxSpeed * 1.28));
       const targetMaxSpeed = isNitro ? nitroMaxSpeed : maxSpeed;
-      const baseAccelPerSec = (15 + (car.acceleration + upgrades.turbo * 3) * 0.14) * presetConfig.accelMultiplier;
-      const brakeDecelPerSec = 78 + (car.braking + upgrades.brakes * 4) * 0.55;
+      const baseAccelPerSec = (20 + (car.acceleration + activeUpgrades.turbo * 3) * 0.16) * presetConfig.accelMultiplier;
+      const brakeDecelPerSec = 82 + (car.braking + activeUpgrades.brakes * 4) * 0.55;
       const coastDecelPerSec = 8 + playerSpeed * 0.05;
 
       if (gas || isNitro) {
-        throttleRamp = Math.min(1, throttleRamp + deltaSec * 4.0);
-        const speedRatio = Math.min(1, playerSpeed / Math.max(1, targetMaxSpeed));
-        // Responsive low-end launch into smooth sustained high-speed acceleration
-        const torqueCurve = 1.05 - Math.pow(speedRatio, 1.35) * 0.65;
-        const nitroBoost = isNitro ? 1.65 : 1.0;
-        playerSpeed += baseAccelPerSec * throttleRamp * torqueCurve * nitroBoost * deltaSec;
+        throttleRamp = Math.min(1, throttleRamp + deltaSec * 4.5);
+        if (playerSpeed <= targetMaxSpeed) {
+          const speedRatio = Math.min(1, playerSpeed / Math.max(1, targetMaxSpeed));
+          const torqueCurve = 1.12 - Math.pow(speedRatio, 1.45) * 0.68;
+          const nitroBoost = isNitro ? 1.65 : 1.0;
+          playerSpeed = Math.min(
+            targetMaxSpeed,
+            playerSpeed + baseAccelPerSec * throttleRamp * torqueCurve * nitroBoost * deltaSec
+          );
+        } else {
+          // Smooth bleed if Nitro just ended while holding Gas above normal top speed
+          playerSpeed = Math.max(
+            targetMaxSpeed,
+            playerSpeed - (22 + (playerSpeed - targetMaxSpeed) * 1.4) * deltaSec
+          );
+        }
       } else if (brake) {
         throttleRamp = 0;
         playerSpeed -= brakeDecelPerSec * deltaSec;
@@ -469,7 +489,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           playerSpeed = Math.min(rollingCruiseSpeed, playerSpeed + (baseAccelPerSec * 0.5) * deltaSec);
         }
       }
-      playerSpeed = Math.max(0, Math.min(targetMaxSpeed, playerSpeed));
+      playerSpeed = Math.max(0, Math.min(nitroMaxSpeed, playerSpeed));
       playerRig.brakeMat.color.setHex(brake ? 0xff4d4d : 0xdc2626);
 
       // 2. Nitro Handling
@@ -544,10 +564,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const progressTier = Math.floor(distance / 350);
       activeTrafficCap = Math.min(maxVehiclesPool, (trafficDensity === 'low' ? 11 : 14) + progressTier * 2);
       const recycleSpread = Math.max(85, 140 - progressTier * 8);
-      // Traffic flows smoothly at start and ramps naturally with gameplay speed
-      const trafficPace =
-        Math.min(1.05, 0.52 + (playerSpeed / Math.max(100, maxSpeed)) * 0.53) *
-        Math.max(0.85, presetConfig.accelMultiplier);
+      // Traffic cruises at natural highway speeds so accelerating to 100-220+ KM/H visibly overtakes cars
+      const trafficPace = 0.65 + Math.min(0.28, (playerSpeed / 240) * 0.28);
 
       // 8. Update Traffic Vehicles Movement & Smart AI
       for (let i = 0; i < trafficPool.length; i++) {
@@ -655,7 +673,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const shakeY = totalShake > 0 ? (Math.random() - 0.5) * totalShake * 0.7 : 0;
 
       const baseFov = getResponsiveFov(camera.aspect);
-      const speedFovBonus = Math.min(11, Math.max(0, (playerSpeed - 60) * 0.065)) + (isNitro ? 5.5 : 0);
+      const speedFovBonus = Math.min(14, Math.max(0, (playerSpeed - 55) * 0.08)) + (isNitro ? 6.0 : 0);
       const targetFov = baseFov + speedFovBonus;
       if (Math.abs(camera.fov - targetFov) > 0.05) {
         camera.fov += (targetFov - camera.fov) * Math.min(1, deltaSec * 6);
@@ -767,7 +785,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       if (container) container.innerHTML = '';
       renderer.dispose();
     };
-  }, [mode, level?.id, car.id, upgrades, settings.graphicsQuality, settings.weather]);
+  }, [mode, level?.id, car.id, settings.graphicsQuality, settings.weather]);
 
   return <div ref={containerRef} className="absolute inset-0 w-full h-full overflow-hidden" />;
 };

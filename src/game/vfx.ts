@@ -206,10 +206,10 @@ export function createArcadeVfx(scene: THREE.Scene, lowQuality: boolean): Arcade
         }
       }
 
-      // 3. Peripheral speed lines at high velocity or Nitro boost
-      const showStreaks = playerSpeed > 105 || (isNitro && playerSpeed > 45);
+      // 3. Peripheral speed lines at high velocity (95+ KM/H) or Nitro boost
+      const showStreaks = playerSpeed > 95 || (isNitro && playerSpeed > 45);
       if (showStreaks) {
-        const intensity = isNitro ? 0.52 : Math.min(0.45, (playerSpeed - 105) / 140);
+        const intensity = isNitro ? 0.56 : Math.min(0.48, (playerSpeed - 95) / 130);
         streakMat.opacity = intensity;
         for (let i = 0; i < streaks.length; i++) {
           const st = streaks[i];

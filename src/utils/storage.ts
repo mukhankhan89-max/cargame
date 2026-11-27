@@ -10,27 +10,27 @@ export const SPEED_PRESETS: Record<
 > = {
   beginner: {
     label: 'Beginner',
-    maxSpeed: 120,
-    accelMultiplier: 0.78,
-    description: 'Smooth beginner pace, 120 KM/H cap',
+    maxSpeed: 130,
+    accelMultiplier: 0.8,
+    description: 'Smooth beginner pace, 130 KM/H cap',
   },
   normal: {
     label: 'Normal',
-    maxSpeed: 180,
+    maxSpeed: 200,
     accelMultiplier: 1.0,
-    description: 'Balanced arcade racing, 180 KM/H (240 Nitro)',
+    description: 'Balanced arcade racing, 200 KM/H (255 Nitro)',
   },
   advanced: {
     label: 'Advanced',
-    maxSpeed: 210,
+    maxSpeed: 225,
     accelMultiplier: 1.22,
-    description: 'Fast acceleration, 210 KM/H',
+    description: 'Fast acceleration, 225 KM/H',
   },
   pro: {
     label: 'Pro',
-    maxSpeed: 240,
+    maxSpeed: 250,
     accelMultiplier: 1.45,
-    description: 'Pro high speed, 240 KM/H',
+    description: 'Pro high speed, 250 KM/H',
   },
 };
 
@@ -113,7 +113,7 @@ export function loadGameSettings(): GameSettings {
         maxSpeedSetting: SPEED_PRESETS.normal.maxSpeed,
       };
     }
-    if (parsed.speedPreset === 'normal' && parsed.maxSpeedSetting === 140) {
+    if (parsed.speedPreset === 'normal' && (!parsed.maxSpeedSetting || parsed.maxSpeedSetting < 200)) {
       return {
         ...DEFAULT_SETTINGS,
         ...parsed,
