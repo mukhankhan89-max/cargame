@@ -38,7 +38,7 @@ const INITIAL_LIVE_STATS: GameStats = {
   coins: 0,
   score: 0,
   distance: 0,
-  speed: 0,
+  speed: 30,
   nitro: 100,
   combo: 1,
   multiplier: 1,
@@ -128,7 +128,7 @@ export default function App() {
       soundManager.playCoin();
     }
 
-    const delay = countdownValue === 'GO' ? 450 : 650;
+    const delay = countdownValue === 'GO' ? 360 : 460;
     const timer = window.setTimeout(() => {
       setCountdownValue((prev) => {
         if (prev === 3) return 2;
@@ -260,7 +260,6 @@ export default function App() {
           upgrades={currentUpgrades}
           settings={settings}
           gameState={canvasGameState}
-          isCountdownActive={countdownValue === 3 || countdownValue === 2 || countdownValue === 1}
           onGameOver={handleGameOver}
           onVictory={handleVictory}
           onUpdateStats={setLiveStats}
@@ -305,7 +304,7 @@ export default function App() {
               {countdownValue === 'GO' ? 'GO!' : countdownValue}
             </span>
             <span className="mt-1.5 text-[10px] sm:text-xs font-bold uppercase tracking-widest text-zinc-200">
-              {countdownValue === 'GO' ? 'Hold Gas to Accelerate' : 'Get Ready • 0 KM/H'}
+              {countdownValue === 'GO' ? 'GO! Hit the Gas!' : 'Rolling at 30 KM/H • Hold Gas Anytime'}
             </span>
           </div>
         </div>

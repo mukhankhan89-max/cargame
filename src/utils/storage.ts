@@ -10,26 +10,26 @@ export const SPEED_PRESETS: Record<
 > = {
   beginner: {
     label: 'Beginner',
-    maxSpeed: 100,
-    accelMultiplier: 0.72,
-    description: 'Slow acceleration, 100 KM/H cap',
+    maxSpeed: 120,
+    accelMultiplier: 0.78,
+    description: 'Smooth beginner pace, 120 KM/H cap',
   },
   normal: {
     label: 'Normal',
-    maxSpeed: 140,
+    maxSpeed: 180,
     accelMultiplier: 1.0,
-    description: 'Balanced arcade driving, 140 KM/H',
+    description: 'Balanced arcade racing, 180 KM/H (240 Nitro)',
   },
   advanced: {
     label: 'Advanced',
-    maxSpeed: 190,
-    accelMultiplier: 1.32,
-    description: 'Fast acceleration, 190 KM/H',
+    maxSpeed: 210,
+    accelMultiplier: 1.22,
+    description: 'Fast acceleration, 210 KM/H',
   },
   pro: {
     label: 'Pro',
     maxSpeed: 240,
-    accelMultiplier: 1.65,
+    accelMultiplier: 1.45,
     description: 'Pro high speed, 240 KM/H',
   },
 };
@@ -104,12 +104,19 @@ export function loadGameSettings(): GameSettings {
     const data = localStorage.getItem(SETTINGS_KEY);
     if (!data) return DEFAULT_SETTINGS;
     const parsed = JSON.parse(data);
-    // Ensure older saved settings without speedPreset default cleanly to 'normal'
+    // Ensure older saved settings migrate cleanly to balanced Normal 180 KM/H preset
     if (!parsed.speedPreset || !SPEED_PRESETS[parsed.speedPreset as SpeedPreset]) {
       return {
         ...DEFAULT_SETTINGS,
         ...parsed,
         speedPreset: 'normal',
+        maxSpeedSetting: SPEED_PRESETS.normal.maxSpeed,
+      };
+    }
+    if (parsed.speedPreset === 'normal' && parsed.maxSpeedSetting === 140) {
+      return {
+        ...DEFAULT_SETTINGS,
+        ...parsed,
         maxSpeedSetting: SPEED_PRESETS.normal.maxSpeed,
       };
     }
