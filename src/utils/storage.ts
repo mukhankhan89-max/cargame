@@ -1,0 +1,88 @@
+import { GameSettings, PlayerStats } from '../types';
+import { DEFAULT_UPGRADES } from '../data/cars';
+
+const STATS_KEY = 'traffic_champion_stats_v3';
+const SETTINGS_KEY = 'traffic_champion_settings_v3';
+
+function getDefaultGraphicsQuality(): 'low' | 'medium' | 'high' {
+  if (typeof window === 'undefined') return 'medium';
+  const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.innerWidth < 768;
+  const cores = navigator.hardwareConcurrency || 4;
+  if (isMobile && cores <= 4) return 'low';
+  if (isMobile) return 'medium';
+  return 'high';
+}
+
+export const DEFAULT_SETTINGS: GameSettings = {
+  audioVolume: 0.8,
+  sfxEnabled: true,
+  graphicsQuality: getDefaultGraphicsQuality(),
+  controlType: 'buttons',
+  cameraView: 'third',
+  unit: 'kmh',
+  timeOfDay: 'day',
+  weather: 'sunny',
+  maxSpeedSetting: 180,
+};
+
+export const DEFAULT_STATS: PlayerStats = {
+  coins: 2500,
+  highScore: 0,
+  maxDistance: 0,
+  totalOvertakes: 0,
+  unlockedCars: ['starter_sedan'],
+  carUpgrades: {
+    'starter_sedan': { ...DEFAULT_UPGRADES },
+  },
+  selectedCarId: 'starter_sedan',
+  completedMissions: [],
+  completedLevels: [],
+  levelStars: {},
+  unlockedLevel: 1,
+};
+
+export function loadPlayerStats(): PlayerStats {
+  try {
+    const data = localStorage.getItem(STATS_KEY);
+    if (!data) return DEFAULT_STATS;
+    const parsed = JSON.parse(data);
+    return {
+      ...DEFAULT_STATS,
+      ...parsed,
+      carUpgrades: {
+        ...DEFAULT_STATS.carUpgrades,
+        ...(parsed.carUpgrades || {}),
+      },
+    };
+  } catch (e) {
+    console.error('Error loading player stats:', e);
+    return DEFAULT_STATS;
+  }
+}
+
+export function savePlayerStats(stats: PlayerStats): void {
+  try {
+    localStorage.setItem(STATS_KEY, JSON.stringify(stats));
+  } catch (e) {
+    console.error('Error saving player stats:', e);
+  }
+}
+
+export function loadGameSettings(): GameSettings {
+  try {
+    const data = localStorage.getItem(SETTINGS_KEY);
+    if (!data) return DEFAULT_SETTINGS;
+    return { ...DEFAULT_SETTINGS, ...JSON.parse(data) };
+  } catch (e) {
+    console.error('Error loading game settings:', e);
+    return DEFAULT_SETTINGS;
+  }
+}
+
+export function saveGameSettings(settings: GameSettings): void {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch (e) {
+    console.error('Error saving game settings:', e);
+  }
+}

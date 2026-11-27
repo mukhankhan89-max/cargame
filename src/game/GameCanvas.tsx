@@ -1,0 +1,730 @@
+import React, { useEffect, useRef } from 'react';
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { GameMode, GameSettings, CarData, CarUpgrades, GameStats, LevelData } from '../types';
+import { soundManager } from '../utils/audio';
+import { createRoadChunk } from './environment';
+import { createTrafficVehicle, updateTrafficVehicle, HIGHWAY_LANES, TrafficVehicle, TrafficType } from './traffic';
+import { buildPlayerCar } from './carBuilder';
+import { createArcadeVfx } from './vfx';
+
+interface GameCanvasProps {
+  mode: GameMode;
+  level?: LevelData | null;
+  car: CarData;
+  upgrades: CarUpgrades;
+  settings: GameSettings;
+  gameState: 'playing' | 'stopped' | 'paused';
+  onGameOver: (finalStats: GameStats, earnedCoins: number) => void;
+  onVictory: (levelId: number, reward: number, stars: number, distanceDriven?: number) => void;
+  onUpdateStats?: (stats: GameStats) => void;
+  onSceneReady?: () => void;
+  controlsState: {
+    steerLeft: boolean;
+    steerRight: boolean;
+    gas: boolean;
+    brake: boolean;
+    nitro: boolean;
+  };
+}
+
+function createSkyDomeTexture(topHex: string, midHex: string, horizonHex: string, glowHex: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, 0, 512);
+  grad.addColorStop(0.0, topHex);
+  grad.addColorStop(0.38, midHex);
+  grad.addColorStop(0.54, horizonHex);
+  grad.addColorStop(1.0, horizonHex);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Soft sunlit cyan glow on upper horizon (matching reference image)
+  const sunGlow = ctx.createRadialGradient(150, 195, 10, 150, 195, 190);
+  sunGlow.addColorStop(0, glowHex);
+  sunGlow.addColorStop(1, 'rgba(125, 211, 252, 0)');
+  ctx.fillStyle = sunGlow;
+  ctx.fillRect(0, 0, 512, 512);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export const GameCanvas: React.FC<GameCanvasProps> = ({
+  mode,
+  level,
+  car,
+  upgrades,
+  settings,
+  gameState,
+  onGameOver,
+  onVictory,
+  onUpdateStats,
+  onSceneReady,
+  controlsState,
+}) => {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const controlsRef = useRef(controlsState);
+  controlsRef.current = controlsState;
+
+  const gameStateRef = useRef(gameState);
+  gameStateRef.current = gameState;
+
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+
+  const onUpdateStatsRef = useRef(onUpdateStats);
+  onUpdateStatsRef.current = onUpdateStats;
+
+  const onSceneReadyRef = useRef(onSceneReady);
+  onSceneReadyRef.current = onSceneReady;
+
+  const statsRef = useRef<GameStats>({
+    coins: 0,
+    score: 0,
+    distance: 0,
+    speed: 0,
+    nitro: 100,
+    combo: 1,
+    multiplier: 1,
+  });
+
+  const onGameOverRef = useRef(onGameOver);
+  onGameOverRef.current = onGameOver;
+  const onVictoryRef = useRef(onVictory);
+  onVictoryRef.current = onVictory;
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const isSoftwareGl = (() => {
+      try {
+        const gl = document.createElement('canvas').getContext('webgl2');
+        if (!gl) return true;
+        const ext = gl.getExtension('WEBGL_debug_renderer_info');
+        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+        const gpu = String(gl.getParameter(param));
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
+        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      } catch {
+        return false;
+      }
+    })();
+
+    const quality = settingsRef.current.graphicsQuality;
+
+    // Default to bright modern City Skyline matching reference art style
+    const theme = level?.theme || 'city';
+    let fogColor = 0x38bdf8;
+    let fogDensity = settingsRef.current.weather === 'foggy' ? 0.0055 : 0.0014;
+    let skyTex: THREE.CanvasTexture;
+
+    if (theme === 'city') {
+      fogColor = 0x38bdf8;
+      skyTex = createSkyDomeTexture('#0284c7', '#2563eb', '#60a5fa', 'rgba(186, 230, 253, 0.72)');
+    } else if (theme === 'night') {
+      fogColor = 0x0f172a;
+      fogDensity = 0.0028;
+      skyTex = createSkyDomeTexture('#020617', '#0f172a', '#1e3a8a', 'rgba(56, 189, 248, 0.25)');
+    } else if (theme === 'desert') {
+      fogColor = 0xf59e0b;
+      skyTex = createSkyDomeTexture('#0ea5e9', '#fbbf24', '#f59e0b', 'rgba(254, 240, 138, 0.65)');
+    } else if (theme === 'coastal') {
+      fogColor = 0x38bdf8;
+      skyTex = createSkyDomeTexture('#0284c7', '#38bdf8', '#7dd3fc', 'rgba(224, 242, 254, 0.75)');
+    } else if (theme === 'mountain') {
+      fogColor = 0x60a5fa;
+      skyTex = createSkyDomeTexture('#1d4ed8', '#3b82f6', '#93c5fd', 'rgba(224, 242, 254, 0.6)');
+    } else {
+      fogColor = 0x60a5fa;
+      skyTex = createSkyDomeTexture('#0284c7', '#38bdf8', '#93c5fd', 'rgba(224, 242, 254, 0.65)');
+    }
+
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(fogColor, fogDensity);
+    scene.background = new THREE.Color(fogColor);
+
+    const getViewportSize = () => ({
+      width: Math.max(1, container.clientWidth || window.innerWidth),
+      height: Math.max(1, container.clientHeight || window.innerHeight),
+    });
+    const { width: initW, height: initH } = getViewportSize();
+    const initAspect = initW / initH;
+    const getResponsiveFov = (aspect: number) => (aspect < 0.85 ? 66 : aspect < 1.1 ? 58 : 54);
+
+    const camera = new THREE.PerspectiveCamera(getResponsiveFov(initAspect), initAspect, 0.1, 1200);
+    const renderer = new THREE.WebGLRenderer({
+      antialias: !isSoftwareGl && quality !== 'low',
+      powerPreference: 'high-performance',
+    });
+    renderer.setSize(initW, initH);
+    const maxDpr = isSoftwareGl ? 1 : quality === 'low' ? 1 : quality === 'medium' ? 1.5 : 2;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.12;
+    renderer.shadowMap.enabled = !isSoftwareGl && quality !== 'low';
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    container.appendChild(renderer.domElement);
+
+    // Studio Reflection Environment for crisp metallic & clearcoat car paint
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmremGenerator.dispose();
+
+    // Bright Vibrant Gradient Sky Dome
+    const skyGeo = new THREE.SphereGeometry(620, 20, 14);
+    const skyMat = new THREE.MeshBasicMaterial({
+      map: skyTex,
+      side: THREE.BackSide,
+      fog: false,
+    });
+    const skyDome = new THREE.Mesh(skyGeo, skyMat);
+    scene.add(skyDome);
+
+    // --- VIBRANT ARCADE LIGHTING RIG ---
+    const isNight = theme === 'night';
+    const sunLight = new THREE.DirectionalLight(
+      isNight ? 0x93c5fd : 0xffffff,
+      isNight ? 0.9 : 1.85
+    );
+    sunLight.position.set(38, 75, 45);
+    sunLight.castShadow = !isSoftwareGl && quality !== 'low';
+    if (sunLight.castShadow) {
+      sunLight.shadow.mapSize.width = quality === 'high' ? 1024 : 512;
+      sunLight.shadow.mapSize.height = quality === 'high' ? 1024 : 512;
+      sunLight.shadow.camera.near = 1;
+      sunLight.shadow.camera.far = 220;
+      const d = 32;
+      sunLight.shadow.camera.left = -d;
+      sunLight.shadow.camera.right = d;
+      sunLight.shadow.camera.top = d;
+      sunLight.shadow.camera.bottom = -d;
+      sunLight.shadow.bias = -0.0005;
+      sunLight.shadow.normalBias = 0.02;
+    }
+    scene.add(sunLight);
+    scene.add(sunLight.target);
+
+    const hemiLight = new THREE.HemisphereLight(
+      isNight ? 0x38bdf8 : 0xbae6fd,
+      isNight ? 0x0f172a : 0x334155,
+      isNight ? 0.7 : 1.25
+    );
+    scene.add(hemiLight);
+
+    const ambientLight = new THREE.AmbientLight(0xffffff, isNight ? 0.35 : 0.65);
+    scene.add(ambientLight);
+
+    // --- PROCEDURAL ENDLESS ROAD RECYCLING SYSTEM ---
+    const roadWidth = 17.5;
+    const chunkLength = 160;
+    const totalChunks = 6;
+    const roadChunks: THREE.Group[] = [];
+
+    for (let i = 0; i < totalChunks; i++) {
+      const chunk = createRoadChunk(theme, roadWidth, chunkLength, -i * chunkLength);
+      scene.add(chunk);
+      roadChunks.push(chunk);
+    }
+
+    // --- SCULPTED HERO PLAYER SPORTS CAR (YELLOW-ORANGE ARCADE COUPE) ---
+    const playerRig = buildPlayerCar(car.color || '#facc15', car.bodyStyle);
+    const playerGroup = playerRig.group;
+    playerGroup.position.set(0, 0, 10);
+    scene.add(playerGroup);
+
+    // Position camera cleanly behind car immediately
+    camera.position.set(0, initAspect < 0.85 ? 2.9 : 2.5, 16);
+    camera.lookAt(0, 1.25, -35);
+
+    // --- IMMEDIATE VISIBLE MOVING TRAFFIC POOL ---
+    const trafficDensity = level?.trafficDensity || 'medium';
+    const maxVehiclesPool =
+      trafficDensity === 'low' ? 16 : trafficDensity === 'medium' ? 20 : trafficDensity === 'high' ? 24 : 28;
+    // Initial active vehicle count grows progressively as player travels further
+    let activeTrafficCap =
+      trafficDensity === 'low' ? 11 : trafficDensity === 'medium' ? 14 : trafficDensity === 'high' ? 18 : 22;
+
+    const trafficPool: TrafficVehicle[] = [];
+    const vehicleTypes: TrafficType[] = ['sports', 'sedan', 'suv', 'taxi', 'pickup', 'sports', 'bus', 'truck'];
+    const starterColors = ['#ef4444', '#f8fafc', '#06b6d4', '#3b82f6', '#10b981', '#f97316', '#8b5cf6', '#eab308'];
+
+    // First 8 vehicles placed directly ahead in camera view with clean lane spacing!
+    const immediateSpawns: { laneIdx: number; zOffset: number; type: TrafficType; color: string }[] = [
+      { laneIdx: 1, zOffset: 24, type: 'sports', color: '#ef4444' },
+      { laneIdx: 2, zOffset: 38, type: 'sedan', color: '#f8fafc' },
+      { laneIdx: 0, zOffset: 50, type: 'sports', color: '#06b6d4' },
+      { laneIdx: 3, zOffset: 64, type: 'suv', color: '#3b82f6' },
+      { laneIdx: 1, zOffset: 80, type: 'taxi', color: '#eab308' },
+      { laneIdx: 2, zOffset: 96, type: 'pickup', color: '#10b981' },
+      { laneIdx: 0, zOffset: 114, type: 'sedan', color: '#8b5cf6' },
+      { laneIdx: 3, zOffset: 132, type: 'bus', color: '#f97316' },
+    ];
+
+    for (let i = 0; i < maxVehiclesPool; i++) {
+      const preset = immediateSpawns[i];
+      const type = preset ? preset.type : vehicleTypes[i % vehicleTypes.length];
+      const colorHex = preset ? preset.color : starterColors[i % starterColors.length];
+      const vehicle = createTrafficVehicle(type, colorHex);
+
+      const speedBonus = level ? level.id * 1.3 : 0;
+      vehicle.speed += speedBonus;
+
+      const lane = preset ? HIGHWAY_LANES[preset.laneIdx] : HIGHWAY_LANES[i % HIGHWAY_LANES.length];
+      const initialZ = preset
+        ? playerGroup.position.z - preset.zOffset
+        : playerGroup.position.z - 150 - (i - immediateSpawns.length) * 20 - Math.random() * 6;
+
+      vehicle.group.position.set(lane, 0, initialZ);
+      vehicle.currentLane = lane;
+      vehicle.targetLane = lane;
+      vehicle.group.visible = i < activeTrafficCap;
+
+      scene.add(vehicle.group);
+      trafficPool.push(vehicle);
+    }
+
+    // --- COLLECTIBLE COIN PICKUPS ---
+    const coins: THREE.Mesh[] = [];
+    const coinGeo = new THREE.CylinderGeometry(0.55, 0.55, 0.14, 16);
+    const coinMat = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      metalness: 0.92,
+      roughness: 0.12,
+      emissive: 0xb45309,
+    });
+
+    for (let i = 0; i < 8; i++) {
+      const coin = new THREE.Mesh(coinGeo, coinMat);
+      coin.rotation.x = Math.PI / 2;
+      const lane = HIGHWAY_LANES[i % HIGHWAY_LANES.length];
+      coin.position.set(lane, 0.88, playerGroup.position.z - 32 - i * 38);
+      scene.add(coin);
+      coins.push(coin);
+    }
+
+    // --- POOLED ARCADE VFX SYSTEM ---
+    const vfx = createArcadeVfx(scene, quality === 'low' || isSoftwareGl);
+
+    // --- GAME PHYSICS & MOTION STATE ---
+    // Start with smooth rolling launch speed so road, wheels, and traffic flow immediately!
+    let playerSpeed = 52;
+    const accelerationRate = (car.acceleration + upgrades.turbo * 3) * 0.0095;
+    const handlingRate = (car.handling + upgrades.handling * 2) * 0.0068;
+
+    let nitro = 100;
+    let distance = 0;
+    let score = 0;
+    let sessionCoins = 0;
+    const multiplier = 1;
+    let isGameOver = false;
+    let cameraShake = 0;
+    let prevGameState = gameStateRef.current;
+
+    soundManager.startEngine();
+
+    const keys: Record<string, boolean> = {};
+    const handleKeyDown = (e: KeyboardEvent) => {
+      keys[e.key.toLowerCase()] = true;
+    };
+    const handleKeyUp = (e: KeyboardEvent) => {
+      keys[e.key.toLowerCase()] = false;
+    };
+    const handleWindowBlur = () => {
+      Object.keys(keys).forEach((k) => {
+        keys[k] = false;
+      });
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleWindowBlur);
+
+    let animationFrameId = 0;
+    let timeoutId = 0;
+    let isDisposed = false;
+    let lastTime = performance.now();
+    let lastStatsEmitTime = 0;
+    let readyNotified = false;
+
+    function afterDraw(cb: () => void) {
+      const gl = renderer.getContext() as WebGL2RenderingContext;
+      const sync = gl.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      const poll = () => {
+        if (isDisposed) return;
+        const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        if (state === gl.UNSIGNALED) {
+          timeoutId = window.setTimeout(poll, 5);
+        } else {
+          if (sync) gl.deleteSync(sync);
+          timeoutId = window.setTimeout(cb, 80);
+        }
+      };
+      timeoutId = window.setTimeout(poll, 5);
+    }
+
+    const scheduleNextFrame = () => {
+      if (isDisposed) return;
+      if (isSoftwareGl) {
+        afterDraw(() => animate(performance.now()));
+      } else {
+        animationFrameId = requestAnimationFrame(animate);
+      }
+    };
+
+    const animate = (currentTime: number) => {
+      if (isDisposed) return;
+
+      const deltaMs = Math.min(100, Math.max(1, currentTime - lastTime));
+      const deltaSec = deltaMs / 1000;
+      lastTime = currentTime;
+
+      const activeSettings = settingsRef.current;
+      const maxSpeedLimit = activeSettings.maxSpeedSetting || 180;
+      const maxSpeed = Math.min(maxSpeedLimit, (car.speed + upgrades.engine * 4) * 0.95);
+
+      // Handle STOPPED or PAUSED state cleanly without resetting score, distance, coins, or positions
+      if (gameStateRef.current !== 'playing' || isGameOver) {
+        if (gameStateRef.current === 'stopped') {
+          if (prevGameState !== 'stopped' || playerSpeed !== 0) {
+            playerSpeed = 0;
+            soundManager.updateEngine(0, false);
+            playerRig.nitroLeftOuter.scale.set(0.12, 0.12, 0.12);
+            playerRig.nitroRightOuter.scale.set(0.12, 0.12, 0.12);
+            playerRig.nitroLeftCore.scale.set(0.08, 0.08, 0.08);
+            playerRig.nitroRightCore.scale.set(0.08, 0.08, 0.08);
+            playerRig.nitroLightL.intensity = 0.15;
+            playerRig.nitroLightR.intensity = 0.15;
+            statsRef.current = {
+              coins: sessionCoins,
+              score,
+              distance,
+              speed: 0,
+              nitro,
+              combo: 1,
+              multiplier,
+            };
+            onUpdateStatsRef.current?.(statsRef.current);
+          }
+        } else if (gameStateRef.current === 'paused') {
+          soundManager.updateEngine(0, false);
+        }
+        prevGameState = gameStateRef.current;
+        renderer.render(scene, camera);
+        if (!readyNotified) {
+          readyNotified = true;
+          onSceneReadyRef.current?.();
+        }
+        scheduleNextFrame();
+        return;
+      }
+
+      prevGameState = gameStateRef.current;
+
+      const currentControls = controlsRef.current;
+      const steerLeft = keys['arrowleft'] || keys['a'] || currentControls.steerLeft;
+      const steerRight = keys['arrowright'] || keys['d'] || currentControls.steerRight;
+      const gas = keys['arrowup'] || keys['w'] || currentControls.gas;
+      const brake = keys['arrowdown'] || keys['s'] || currentControls.brake;
+      const isNitro = (keys['shift'] || currentControls.nitro) && nitro > 0;
+
+      // 1. Acceleration / Deceleration (maintains gentle idle roll unless braking)
+      const targetMaxSpeed = isNitro ? maxSpeed * 1.4 : maxSpeed;
+      if (gas || isNitro) {
+        playerSpeed += accelerationRate * (isNitro ? 1.55 : 1.0) * (deltaSec * 60);
+      } else if (brake) {
+        playerSpeed -= accelerationRate * 2.4 * (deltaSec * 60);
+      } else {
+        // Gentle highway cruise decay down to 48 KM/H so the car keeps flowing unless braked
+        if (playerSpeed > 48) {
+          playerSpeed -= accelerationRate * 0.28 * (deltaSec * 60);
+        } else if (playerSpeed < 45) {
+          playerSpeed += accelerationRate * 0.2 * (deltaSec * 60);
+        }
+      }
+      playerSpeed = Math.max(0, Math.min(targetMaxSpeed, playerSpeed));
+      playerRig.brakeMat.color.setHex(brake ? 0xff4d4d : 0xdc2626);
+
+      // 2. Nitro Handling
+      if (isNitro) {
+        nitro = Math.max(0, nitro - 0.5 * (deltaSec * 60));
+      } else if (nitro < 100) {
+        nitro = Math.min(100, nitro + 0.08 * (deltaSec * 60));
+      }
+
+      // 3. Smooth Steering & Realistic Body Roll
+      if (steerLeft) {
+        playerGroup.position.x -= handlingRate * (Math.max(15, playerSpeed) / 30) * (deltaSec * 60);
+        playerGroup.rotation.z = Math.min(0.24, playerGroup.rotation.z + 0.036 * (deltaSec * 60));
+        playerGroup.rotation.y = Math.min(0.11, playerGroup.rotation.y + 0.022 * (deltaSec * 60));
+      } else if (steerRight) {
+        playerGroup.position.x += handlingRate * (Math.max(15, playerSpeed) / 30) * (deltaSec * 60);
+        playerGroup.rotation.z = Math.max(-0.24, playerGroup.rotation.z - 0.036 * (deltaSec * 60));
+        playerGroup.rotation.y = Math.max(-0.11, playerGroup.rotation.y - 0.022 * (deltaSec * 60));
+      } else {
+        playerGroup.rotation.z *= Math.pow(0.85, deltaSec * 60);
+        playerGroup.rotation.y *= Math.pow(0.85, deltaSec * 60);
+      }
+
+      const roadLimit = roadWidth / 2 - 1.25;
+      playerGroup.position.x = Math.max(-roadLimit, Math.min(roadLimit, playerGroup.position.x));
+
+      // 4. Forward Player Movement
+      const forwardDelta = playerSpeed * 0.08 * (deltaSec * 60);
+      playerGroup.position.z -= forwardDelta;
+
+      const metersThisFrame = (playerSpeed / 3.6) * deltaSec;
+      distance += metersThisFrame;
+      score += Math.round(playerSpeed * 0.4 * multiplier * (deltaSec * 60));
+
+      // Keep sky dome & directional shadow frustum centered around player
+      skyDome.position.set(0, 0, playerGroup.position.z - 60);
+      sunLight.position.set(playerGroup.position.x + 36, 75, playerGroup.position.z + 35);
+      sunLight.target.position.set(playerGroup.position.x, 0, playerGroup.position.z - 20);
+
+      // 5. Endless Procedural Road Chunk Recycling
+      roadChunks.forEach((chunk) => {
+        if (chunk.position.z > playerGroup.position.z + chunkLength) {
+          let minZ = Infinity;
+          roadChunks.forEach((c) => {
+            if (c.position.z < minZ) minZ = c.position.z;
+          });
+          chunk.position.z = minZ - chunkLength;
+        }
+      });
+
+      // 6. Rotate Player 5-Spoke Wheels
+      playerRig.wheels.forEach((w) => {
+        w.rotation.x += playerSpeed * 0.06 * (deltaSec * 60);
+      });
+
+      const maxSpeedRef = Math.max(1, settingsRef.current.maxSpeedSetting || 180);
+      soundManager.updateEngine(playerSpeed / maxSpeedRef, isNitro);
+
+      // 7. Check Level Objectives
+      if (mode === 'level' && level && distance >= level.targetDistance) {
+        isGameOver = true;
+        soundManager.stopEngine();
+        const stars = sessionCoins >= level.targetCoins ? 3 : distance >= level.targetDistance ? 2 : 1;
+        onVictoryRef.current(level.id, level.rewardCoins, stars, distance);
+        return;
+      }
+
+      // Progressive traffic density increase as player drives further
+      const progressTier = Math.floor(distance / 350);
+      activeTrafficCap = Math.min(maxVehiclesPool, (trafficDensity === 'low' ? 11 : 14) + progressTier * 2);
+      const recycleSpread = Math.max(90, 155 - progressTier * 10);
+
+      // 8. Update Traffic Vehicles Movement & Smart AI
+      for (let i = 0; i < trafficPool.length; i++) {
+        const vehicle = trafficPool[i];
+        if (!vehicle.group.visible) {
+          if (i < activeTrafficCap) {
+            const newLane = HIGHWAY_LANES[Math.floor(Math.random() * HIGHWAY_LANES.length)];
+            vehicle.group.position.set(newLane, 0, playerGroup.position.z - 180 - Math.random() * 80);
+            vehicle.currentLane = newLane;
+            vehicle.targetLane = newLane;
+            vehicle.group.visible = true;
+          } else {
+            continue;
+          }
+        }
+
+        updateTrafficVehicle(vehicle, playerSpeed, trafficPool, deltaSec);
+
+        // Recycle traffic vehicles that fall behind camera
+        if (vehicle.group.position.z > playerGroup.position.z + 32) {
+          const newLane = HIGHWAY_LANES[Math.floor(Math.random() * HIGHWAY_LANES.length)];
+          const newZ = playerGroup.position.z - 210 - Math.random() * recycleSpread;
+
+          vehicle.group.position.set(newLane, 0, newZ);
+          vehicle.currentLane = newLane;
+          vehicle.targetLane = newLane;
+          vehicle.isChangingLane = false;
+          vehicle.group.rotation.y = 0;
+
+          sessionCoins += 15;
+          score += 150 * multiplier;
+        }
+
+        // Collision Detection
+        const dx = Math.abs(playerGroup.position.x - vehicle.group.position.x);
+        const dz = Math.abs(playerGroup.position.z - vehicle.group.position.z);
+        const collisionThresholdX = (vehicle.width + 1.95) * 0.43;
+        const collisionThresholdZ = (vehicle.length + 4.3) * 0.43;
+
+        if (dx < collisionThresholdX && dz < collisionThresholdZ) {
+          vfx.spawnCollisionBurst(playerGroup.position);
+          cameraShake = 0.65;
+          if (mode !== 'free') {
+            isGameOver = true;
+            soundManager.playCrash();
+            soundManager.stopEngine();
+            const earned = Math.round(sessionCoins + distance * 0.25);
+            onGameOverRef.current(
+              {
+                coins: sessionCoins,
+                score,
+                distance,
+                speed: playerSpeed,
+                nitro,
+                combo: 1,
+                multiplier,
+              },
+              earned
+            );
+          } else {
+            // Free Drive gentle bump bounce
+            playerSpeed = Math.max(25, playerSpeed * 0.55);
+            vehicle.group.position.z -= 20;
+          }
+        }
+      }
+
+      // 9. Collect Coins + Sparkle VFX
+      coins.forEach((coin) => {
+        coin.rotation.z += 0.08 * (deltaSec * 60);
+        const dx = Math.abs(playerGroup.position.x - coin.position.x);
+        const dz = Math.abs(playerGroup.position.z - coin.position.z);
+
+        if (dx < 1.65 && dz < 2.25) {
+          soundManager.playCoin();
+          vfx.spawnCoinBurst(coin.position);
+          sessionCoins += 50;
+          coin.position.z = playerGroup.position.z - 210 - Math.random() * 110;
+          coin.position.x = HIGHWAY_LANES[Math.floor(Math.random() * HIGHWAY_LANES.length)];
+        }
+
+        if (coin.position.z > playerGroup.position.z + 25) {
+          coin.position.z = playerGroup.position.z - 210 - Math.random() * 110;
+          coin.position.x = HIGHWAY_LANES[Math.floor(Math.random() * HIGHWAY_LANES.length)];
+        }
+      });
+
+      // 10. Smooth Dynamic Third-Person Camera Follow
+      const activeCam = settingsRef.current.cameraView;
+      const isPortrait = camera.aspect < 0.85;
+      if (cameraShake > 0.01) {
+        cameraShake *= Math.pow(0.84, deltaSec * 60);
+      } else {
+        cameraShake = 0;
+      }
+      const shakeX = cameraShake > 0 ? (Math.random() - 0.5) * cameraShake : 0;
+      const shakeY = cameraShake > 0 ? (Math.random() - 0.5) * cameraShake * 0.7 : 0;
+
+      if (activeCam === 'third') {
+        const targetCamX = playerGroup.position.x * 0.42 + shakeX;
+        const targetCamY = playerGroup.position.y + (isPortrait ? 2.9 : 2.45) + (isNitro ? 0.14 : 0) + shakeY;
+        const targetCamZ = playerGroup.position.z + (isPortrait ? 6.8 : 5.75);
+
+        camera.position.x += (targetCamX - camera.position.x) * 0.18;
+        camera.position.y += (targetCamY - camera.position.y) * 0.18;
+        camera.position.z += (targetCamZ - camera.position.z) * 0.3;
+        camera.lookAt(playerGroup.position.x * 0.5, playerGroup.position.y + 1.25, playerGroup.position.z - 42);
+      } else if (activeCam === 'hood') {
+        camera.position.set(playerGroup.position.x + shakeX, playerGroup.position.y + 1.35 + shakeY, playerGroup.position.z + 0.5);
+        camera.lookAt(playerGroup.position.x, playerGroup.position.y + 1.2, playerGroup.position.z - 40);
+      } else {
+        camera.position.set(playerGroup.position.x + 4.4 + shakeX, playerGroup.position.y + 2.45 + shakeY, playerGroup.position.z + 6.1);
+        camera.lookAt(playerGroup.position.x * 0.5, playerGroup.position.y + 1.2, playerGroup.position.z - 25);
+      }
+
+      // 11. Animate Twin Blue Nitro Exhaust Jets + Pooled Arcade VFX
+      const flameBaseScale = isNitro ? 2.0 : gas && playerSpeed > 25 ? 0.95 : 0.35;
+      const flameFlicker = Math.sin(currentTime * 0.05) * 0.2 + Math.cos(currentTime * 0.08) * 0.15;
+      const currentFlameScale = Math.max(0.1, flameBaseScale + flameFlicker);
+
+      playerRig.nitroLeftOuter.scale.set(currentFlameScale * 0.9, currentFlameScale * 0.9, currentFlameScale);
+      playerRig.nitroRightOuter.scale.set(currentFlameScale * 0.9, currentFlameScale * 0.9, currentFlameScale);
+      playerRig.nitroLeftCore.scale.set(currentFlameScale * 0.8, currentFlameScale * 0.8, currentFlameScale);
+      playerRig.nitroRightCore.scale.set(currentFlameScale * 0.8, currentFlameScale * 0.8, currentFlameScale);
+
+      const lightIntensity = isNitro ? 3.4 : gas && playerSpeed > 25 ? 1.5 : 0.4;
+      playerRig.nitroLightL.intensity = lightIntensity;
+      playerRig.nitroLightR.intensity = lightIntensity;
+
+      const isDrifting = Math.abs(playerGroup.rotation.z) > 0.11;
+      vfx.update({
+        deltaSec,
+        playerPos: playerGroup.position,
+        playerSpeed,
+        isNitro,
+        isDrifting,
+        cameraPos: camera.position,
+      });
+
+      // Sync stats ref for HUD
+      statsRef.current = {
+        coins: sessionCoins,
+        score,
+        distance,
+        speed: playerSpeed,
+        nitro,
+        combo: 1,
+        multiplier,
+      };
+
+      if (currentTime - lastStatsEmitTime > 80) {
+        lastStatsEmitTime = currentTime;
+        onUpdateStatsRef.current?.(statsRef.current);
+      }
+
+      renderer.render(scene, camera);
+      if (!readyNotified) {
+        readyNotified = true;
+        onSceneReadyRef.current?.();
+      }
+      scheduleNextFrame();
+    };
+
+    if (!isSoftwareGl) {
+      renderer.compile(scene, camera);
+    }
+    scheduleNextFrame();
+
+    const handleResize = () => {
+      const { width, height } = getViewportSize();
+      const aspect = width / height;
+      camera.aspect = aspect;
+      camera.fov = getResponsiveFov(aspect);
+      camera.updateProjectionMatrix();
+      renderer.setSize(width, height);
+    };
+    window.addEventListener('resize', handleResize);
+    window.addEventListener('orientationchange', handleResize);
+    const resizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(handleResize) : null;
+    resizeObserver?.observe(container);
+
+    return () => {
+      isDisposed = true;
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleWindowBlur);
+      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('orientationchange', handleResize);
+      resizeObserver?.disconnect();
+      cancelAnimationFrame(animationFrameId);
+      clearTimeout(timeoutId);
+      soundManager.stopEngine();
+      vfx.dispose();
+      skyTex.dispose();
+      scene.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const mesh = obj as THREE.Mesh;
+          mesh.geometry?.dispose();
+        }
+      });
+      if (container) container.innerHTML = '';
+      renderer.dispose();
+    };
+  }, [mode, level?.id, car.id, upgrades, settings.graphicsQuality, settings.weather]);
+
+  return <div ref={containerRef} className="absolute inset-0 w-full h-full overflow-hidden" />;
+};

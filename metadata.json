@@ -1,0 +1,6 @@
+{
+  "name": "Traffic Champion",
+  "description": "A complete 3D open-world car driving game with multiple game modes, garage, upgrades, traffic, and mobile touch controls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
