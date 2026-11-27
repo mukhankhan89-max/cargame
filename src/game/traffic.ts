@@ -605,12 +605,15 @@ export function updateTrafficVehicle(
   vehicle: TrafficVehicle,
   _playerSpeed: number,
   allVehicles: TrafficVehicle[],
-  deltaSec: number
+  deltaSec: number,
+  trafficPaceMultiplier = 1.0
 ) {
-  const forwardStep = vehicle.speed * 0.08 * (deltaSec * 60);
+  const effectiveSpeedKmh = vehicle.speed * trafficPaceMultiplier;
+  const metersPerSec = effectiveSpeedKmh / 3.6;
+  const forwardStep = metersPerSec * deltaSec;
   vehicle.group.position.z -= forwardStep;
 
-  const wheelAngularVel = vehicle.speed * 0.06 * (deltaSec * 60);
+  const wheelAngularVel = (metersPerSec / 0.42) * deltaSec;
   vehicle.wheels.forEach((w) => {
     w.rotation.x += wheelAngularVel;
   });
@@ -668,7 +671,10 @@ export function updateTrafficVehicle(
   }
 
   if (vehicle.isChangingLane) {
-    vehicle.laneChangeProgress = Math.min(1, vehicle.laneChangeProgress + vehicle.laneChangeSpeed);
+    vehicle.laneChangeProgress = Math.min(
+      1,
+      vehicle.laneChangeProgress + vehicle.laneChangeSpeed * (deltaSec * 60)
+    );
     const startX = vehicle.currentLane;
     const targetX = vehicle.targetLane;
     vehicle.group.position.x = THREE.MathUtils.lerp(startX, targetX, vehicle.laneChangeProgress);

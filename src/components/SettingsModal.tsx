@@ -1,7 +1,8 @@
 import React from 'react';
 import { X, ArrowLeft, Volume2, Sliders, Gauge } from 'lucide-react';
-import { GameSettings } from '../types';
+import { GameSettings, SpeedPreset } from '../types';
 import { soundManager } from '../utils/audio';
+import { SPEED_PRESETS } from '../utils/storage';
 
 interface SettingsModalProps {
   settings: GameSettings;
@@ -17,6 +18,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onUpdate
     if (key === 'sfxEnabled') {
       soundManager.setEnabled(value as boolean);
     }
+  };
+
+  const handleSelectSpeedPreset = (preset: SpeedPreset) => {
+    soundManager.playClick();
+    onUpdateSettings({
+      ...settings,
+      speedPreset: preset,
+      maxSpeedSetting: SPEED_PRESETS[preset].maxSpeed,
+    });
   };
 
   return (
@@ -38,7 +48,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onUpdate
             </button>
             <div className="min-w-0">
               <h2 className="text-base sm:text-xl md:text-2xl font-black text-white tracking-wider truncate">GAME SETTINGS</h2>
-              <p className="text-[11px] sm:text-xs text-zinc-400 truncate">Configure speed, audio, and graphics</p>
+              <p className="text-[11px] sm:text-xs text-zinc-400 truncate">Configure speed profile, audio, and graphics</p>
             </div>
           </div>
           <button
@@ -55,42 +65,50 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onUpdate
 
         {/* Settings Options */}
         <div className="space-y-4 sm:space-y-5 mt-4 flex-1 min-h-0 overflow-y-auto pr-1">
-          {/* Speed Control & Presets */}
+          {/* Speed Profile & Max Speed Control */}
           <div className="bg-zinc-900/60 p-3.5 sm:p-4 rounded-2xl border border-zinc-800">
             <div className="flex items-center gap-3 mb-3">
               <Gauge className="w-5 h-5 text-orange-400 shrink-0" />
               <div className="min-w-0">
-                <h4 className="font-bold text-white text-sm truncate">Max Speed Limit: {settings.maxSpeedSetting} KM/H</h4>
-                <p className="text-xs text-zinc-400">Adjust actual vehicle physics top speed</p>
+                <h4 className="font-bold text-white text-sm truncate">
+                  Speed Mode: {SPEED_PRESETS[settings.speedPreset || 'normal'].label} ({settings.maxSpeedSetting} KM/H)
+                </h4>
+                <p className="text-xs text-zinc-400">
+                  {SPEED_PRESETS[settings.speedPreset || 'normal'].description}
+                </p>
               </div>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-4">
-              {[
-                { label: 'Slow (50)', val: 50 },
-                { label: 'Normal (100)', val: 100 },
-                { label: 'Fast (160)', val: 160 },
-                { label: 'Turbo (220)', val: 220 },
-              ].map((preset) => (
-                <button
-                  type="button"
-                  key={preset.val}
-                  onClick={() => handleChange('maxSpeedSetting', preset.val)}
-                  className={`py-2 px-2 rounded-xl font-bold text-xs transition cursor-pointer ${
-                    settings.maxSpeedSetting === preset.val
-                      ? 'bg-orange-600 text-white shadow-lg'
-                      : 'bg-zinc-800 text-zinc-400 hover:text-white'
-                  }`}
-                >
-                  {preset.label}
-                </button>
-              ))}
+              {(['beginner', 'normal', 'advanced', 'pro'] as SpeedPreset[]).map((presetKey) => {
+                const preset = SPEED_PRESETS[presetKey];
+                const active = (settings.speedPreset || 'normal') === presetKey;
+                return (
+                  <button
+                    type="button"
+                    key={presetKey}
+                    onClick={() => handleSelectSpeedPreset(presetKey)}
+                    className={`py-2 px-2 rounded-xl font-bold text-xs transition cursor-pointer flex flex-col items-center ${
+                      active
+                        ? 'bg-orange-600 text-white shadow-lg'
+                        : 'bg-zinc-800 text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    <span>{preset.label}</span>
+                    <span className="text-[10px] opacity-80 font-mono">{preset.maxSpeed} KM/H</span>
+                  </button>
+                );
+              })}
             </div>
 
+            <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+              <span>Fine-Tune Top Speed</span>
+              <span className="font-mono text-white font-bold">{settings.maxSpeedSetting} KM/H</span>
+            </div>
             <input
               type="range"
-              min="50"
-              max="300"
+              min="80"
+              max="260"
               step="10"
               value={settings.maxSpeedSetting}
               onChange={(e) => handleChange('maxSpeedSetting', parseInt(e.target.value, 10))}

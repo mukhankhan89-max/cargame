@@ -52,6 +52,8 @@ export interface LevelData {
   trafficDensity: 'low' | 'medium' | 'high' | 'extreme';
 }
 
+export type SpeedPreset = 'beginner' | 'normal' | 'advanced' | 'pro';
+
 export interface GameSettings {
   audioVolume: number;      // 0 - 1
   sfxEnabled: boolean;
@@ -61,7 +63,8 @@ export interface GameSettings {
   unit: 'kmh' | 'mph';
   timeOfDay: 'day' | 'sunset' | 'night';
   weather: 'sunny' | 'rainy' | 'foggy';
-  maxSpeedSetting: number;  // 50 to 300 KM/H
+  speedPreset: SpeedPreset;
+  maxSpeedSetting: number;  // 80 to 260 KM/H
 }
 
 export interface PlayerStats {

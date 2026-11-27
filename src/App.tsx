@@ -24,6 +24,7 @@ import { soundManager } from './utils/audio';
 
 type ScreenState = 'menu' | 'ready' | 'playing' | 'paused' | 'stopped' | 'gameover' | 'victory';
 type ModalState = 'none' | 'garage' | 'modes' | 'missions' | 'levels' | 'settings' | 'rewards';
+type CountdownValue = 3 | 2 | 1 | 'GO' | null;
 
 const INITIAL_CONTROLS = {
   steerLeft: false,
@@ -52,6 +53,7 @@ export default function App() {
   const [selectedLevel, setSelectedLevel] = useState<LevelData | null>(ALL_LEVELS[0]);
   const [runId, setRunId] = useState<number>(1);
   const [isSceneLoading, setIsSceneLoading] = useState<boolean>(false);
+  const [countdownValue, setCountdownValue] = useState<CountdownValue>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const [liveStats, setLiveStats] = useState<GameStats>(INITIAL_LIVE_STATS);
@@ -117,6 +119,28 @@ export default function App() {
     }, 320);
   }, []);
 
+  useEffect(() => {
+    if (screen !== 'playing' || isSceneLoading || countdownValue === null) return;
+
+    if (countdownValue === 3 || countdownValue === 2 || countdownValue === 1) {
+      soundManager.playClick();
+    } else if (countdownValue === 'GO') {
+      soundManager.playCoin();
+    }
+
+    const delay = countdownValue === 'GO' ? 450 : 650;
+    const timer = window.setTimeout(() => {
+      setCountdownValue((prev) => {
+        if (prev === 3) return 2;
+        if (prev === 2) return 1;
+        if (prev === 1) return 'GO';
+        return null;
+      });
+    }, delay);
+
+    return () => window.clearTimeout(timer);
+  }, [screen, isSceneLoading, countdownValue]);
+
   const handleStartGame = (modeOverride?: GameMode, levelOverride?: LevelData | null) => {
     const nextMode = modeOverride || gameMode;
     const nextLevel = levelOverride !== undefined ? levelOverride : (nextMode === 'level' ? (selectedLevel || ALL_LEVELS[0]) : null);
@@ -125,6 +149,7 @@ export default function App() {
     setLiveStats({ ...INITIAL_LIVE_STATS });
     resetControls();
     triggerLoadingTransition();
+    setCountdownValue(3);
     setRunId((id) => id + 1);
     setScreen('playing');
   };
@@ -133,12 +158,14 @@ export default function App() {
     setLiveStats({ ...INITIAL_LIVE_STATS });
     resetControls();
     triggerLoadingTransition();
+    setCountdownValue(3);
     setRunId((id) => id + 1);
     setScreen('playing');
   };
 
   const handleGameOver = (finalStats: GameStats, earned: number) => {
     resetControls();
+    setCountdownValue(null);
     setIsSceneLoading(false);
     setLastGameStats(finalStats);
     setLiveStats(finalStats);
@@ -158,6 +185,7 @@ export default function App() {
 
   const handleVictory = (levelId: number, reward: number, stars: number, distanceDriven?: number) => {
     resetControls();
+    setCountdownValue(null);
     setIsSceneLoading(false);
     setScreen('victory');
     setEarnedCoins(reward);
@@ -232,6 +260,7 @@ export default function App() {
           upgrades={currentUpgrades}
           settings={settings}
           gameState={canvasGameState}
+          isCountdownActive={countdownValue === 3 || countdownValue === 2 || countdownValue === 1}
           onGameOver={handleGameOver}
           onVictory={handleVictory}
           onUpdateStats={setLiveStats}
@@ -252,6 +281,7 @@ export default function App() {
           onResume={() => setScreen('playing')}
           onStop={() => {
             resetControls();
+            setCountdownValue(null);
             setScreen('stopped');
           }}
           onPause={() => {
@@ -259,6 +289,26 @@ export default function App() {
             setScreen('paused');
           }}
         />
+      )}
+
+      {/* 3-2-1-GO Starting Countdown Overlay */}
+      {!isSceneLoading && screen === 'playing' && countdownValue !== null && (
+        <div className="fixed inset-x-0 top-[22%] sm:top-[20%] z-30 flex flex-col items-center justify-center pointer-events-none px-4">
+          <div
+            className={`px-7 py-3 sm:px-9 sm:py-4 rounded-3xl border-2 shadow-2xl flex flex-col items-center justify-center ${
+              countdownValue === 'GO'
+                ? 'bg-emerald-950/95 border-emerald-400 text-emerald-300'
+                : 'bg-zinc-950/95 border-amber-400/80 text-amber-300'
+            }`}
+          >
+            <span className="text-4xl sm:text-6xl font-black tracking-wider font-mono leading-none">
+              {countdownValue === 'GO' ? 'GO!' : countdownValue}
+            </span>
+            <span className="mt-1.5 text-[10px] sm:text-xs font-bold uppercase tracking-widest text-zinc-200">
+              {countdownValue === 'GO' ? 'Hold Gas to Accelerate' : 'Get Ready • 0 KM/H'}
+            </span>
+          </div>
+        </div>
       )}
 
       {/* Touch Controls active only during playing state */}
@@ -305,6 +355,7 @@ export default function App() {
           onOpenSettings={() => setModal('settings')}
           onHome={() => {
             resetControls();
+            setCountdownValue(null);
             setScreen('menu');
           }}
         />

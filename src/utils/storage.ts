@@ -1,8 +1,38 @@
-import { GameSettings, PlayerStats } from '../types';
+import { GameSettings, PlayerStats, SpeedPreset } from '../types';
 import { DEFAULT_UPGRADES } from '../data/cars';
 
 const STATS_KEY = 'traffic_champion_stats_v3';
 const SETTINGS_KEY = 'traffic_champion_settings_v3';
+
+export const SPEED_PRESETS: Record<
+  SpeedPreset,
+  { label: string; maxSpeed: number; accelMultiplier: number; description: string }
+> = {
+  beginner: {
+    label: 'Beginner',
+    maxSpeed: 100,
+    accelMultiplier: 0.72,
+    description: 'Slow acceleration, 100 KM/H cap',
+  },
+  normal: {
+    label: 'Normal',
+    maxSpeed: 140,
+    accelMultiplier: 1.0,
+    description: 'Balanced arcade driving, 140 KM/H',
+  },
+  advanced: {
+    label: 'Advanced',
+    maxSpeed: 190,
+    accelMultiplier: 1.32,
+    description: 'Fast acceleration, 190 KM/H',
+  },
+  pro: {
+    label: 'Pro',
+    maxSpeed: 240,
+    accelMultiplier: 1.65,
+    description: 'Pro high speed, 240 KM/H',
+  },
+};
 
 function getDefaultGraphicsQuality(): 'low' | 'medium' | 'high' {
   if (typeof window === 'undefined') return 'medium';
@@ -22,7 +52,8 @@ export const DEFAULT_SETTINGS: GameSettings = {
   unit: 'kmh',
   timeOfDay: 'day',
   weather: 'sunny',
-  maxSpeedSetting: 180,
+  speedPreset: 'normal',
+  maxSpeedSetting: SPEED_PRESETS.normal.maxSpeed,
 };
 
 export const DEFAULT_STATS: PlayerStats = {
@@ -32,7 +63,7 @@ export const DEFAULT_STATS: PlayerStats = {
   totalOvertakes: 0,
   unlockedCars: ['starter_sedan'],
   carUpgrades: {
-    'starter_sedan': { ...DEFAULT_UPGRADES },
+    starter_sedan: { ...DEFAULT_UPGRADES },
   },
   selectedCarId: 'starter_sedan',
   completedMissions: [],
@@ -72,7 +103,17 @@ export function loadGameSettings(): GameSettings {
   try {
     const data = localStorage.getItem(SETTINGS_KEY);
     if (!data) return DEFAULT_SETTINGS;
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(data) };
+    const parsed = JSON.parse(data);
+    // Ensure older saved settings without speedPreset default cleanly to 'normal'
+    if (!parsed.speedPreset || !SPEED_PRESETS[parsed.speedPreset as SpeedPreset]) {
+      return {
+        ...DEFAULT_SETTINGS,
+        ...parsed,
+        speedPreset: 'normal',
+        maxSpeedSetting: SPEED_PRESETS.normal.maxSpeed,
+      };
+    }
+    return { ...DEFAULT_SETTINGS, ...parsed };
   } catch (e) {
     console.error('Error loading game settings:', e);
     return DEFAULT_SETTINGS;
